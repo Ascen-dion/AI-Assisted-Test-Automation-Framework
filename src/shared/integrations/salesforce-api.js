@@ -148,9 +148,10 @@ class SalesforceAPI {
    * @param {number} params.quantity - Quantity
    * @param {number} params.discount - Discount percentage (0-100)
    * @param {string} params.pricebookId - Pricebook ID (optional)
+   * @param {string} params.pricebookName - Pricebook name (optional, e.g., 'Zoom'); assigned to the Quote
    * @returns {Promise<{id: string, success: boolean}>}
    */
-  async addQuoteLineItem({ quoteId, productName, quantity, discount, pricebookId = null }) {
+  async addQuoteLineItem({ quoteId, productName, quantity, discount, pricebookId = null, pricebookName = null }) {
     try {
       logger.info(`🚀 Adding Quote Line Item via API...`, {
         quoteId,
@@ -158,6 +159,17 @@ class SalesforceAPI {
         quantity,
         discount
       });
+
+      // Step 0: Resolve a Pricebook by name and assign it to the Quote
+      if (!pricebookId && pricebookName) {
+        const pbRecords = await this.query(`SELECT Id FROM Pricebook2 WHERE Name = '${pricebookName}' AND IsActive = true LIMIT 1`);
+        if (pbRecords.length === 0) {
+          throw new Error(`Pricebook not found: ${pricebookName}`);
+        }
+        pricebookId = pbRecords[0].Id;
+        await this.updateRecord('Quote', quoteId, { Pricebook2Id: pricebookId });
+        logger.info(`  ✓ Quote assigned to Pricebook '${pricebookName}': ${pricebookId}`);
+      }
 
       // Step 1: Get the Quote's Pricebook2Id if not provided
       if (!pricebookId) {

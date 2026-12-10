@@ -1,16 +1,21 @@
 Test ID,Scenario,Product,Quantity,Unit Price,Discount %,Justification,Subtotal Formula,Discount Amount Formula,Total Price Formula,Expected Subtotal,Expected Discount,Expected Total,Should Pass,Expected Error
-C005,Valid data - all fields correct,ZOOM,10,14.99,10,Standard volume discount,149.9,22.47001,127.42999,149.9,14.99,134.91,TRUE,
-C006,Discount >15% without justification - SHOULD FAIL,ZOOM,5,14.99,20,,74.95,11.235005,63.714995,74.95,14.99,59.96,FALSE,Justification is required
-C006-WITH,Discount >15% with justification - SHOULD PASS,ZOOM,5,14.99,20,Strategic partnership,74.95,11.235005,63.714995,74.95,14.99,59.96,TRUE,
-C007,Discount >15% with justification,ZOOM,5,14.99,20,Enterprise deal,74.95,11.235005,63.714995,74.95,14.99,59.96,TRUE,
-C008-ZERO,Zero quantity - SHOULD FAIL,ZOOM,0,14.99,5,,0,0,0,0,0,0,FALSE,Quantity must be greater than zero
-C008-NEGATIVE,Negative quantity - SHOULD FAIL,ZOOM,-5,14.99,5,,-74.95,-11.235005,-63.714995,-74.95,-3.75,-71.2,FALSE,Quantity must be greater than zero
-C009,Valid quantity - high volume,ZOOM,100,14.99,5,,1499,224.7001,1274.2999,1499,74.95,1424.05,TRUE,
-CALC-001,No discount calculation,ZOOM,20,14.99,0,,299.8,44.94002,254.85998,299.8,0,299.8,TRUE,
-CALC-002,15% discount calculation,ZOOM,10,14.99,15,Volume discount,149.9,22.47001,127.42999,149.9,22.49,127.42,TRUE,
-CALC-003,High quantity + high discount,ZOOM,100,14.99,25,Enterprise contract,1499,224.7001,1274.2999,1499,374.75,1124.25,TRUE,
-EDGE-001,Exactly 15% discount - no justification,ZOOM,10,14.99,15,,149.9,22.47001,127.42999,149.9,22.49,127.42,TRUE,"15% is threshold, not above"
-EDGE-002,Discount 15.01% without justification,ZOOM,10,14.99,15.01,,149.9,22.47001,127.42999,149.9,22.5,127.4,FALSE,Justification required >15%
-EDGE-003,Quantity = 1 (minimum valid),ZOOM,1,14.99,5,,14.99,2.247001,12.742999,14.99,0.75,14.24,TRUE,
-EDGE-004,Very high discount with justification,ZOOM,50,14.99,90,Liquidation sale,749.5,112.35005,637.14995,749.5,674.55,74.95,TRUE,
-PERF-001,Large quantity performance test,ZOOM,10000,14.99,10,Bulk order,149900,22470.01,127429.99,149900,14990,134910,TRUE,
+C005,Valid data - all fields correct,Zoom Prod 1,10,100,10,Standard volume discount,1000,100,900,1000,100,900,TRUE,
+C006,Discount >15% without justification - SHOULD FAIL,Zoom Prod 1,5,100,20,,500,100,400,500,100,400,FALSE,Justification is required
+C006-WITH,Discount >15% with justification - SHOULD PASS,Zoom Prod 1,5,100,20,Strategic partnership,500,100,400,500,100,400,TRUE,
+C007,Discount >15% with justification,Zoom Prod 1,5,100,20,Enterprise deal,500,100,400,500,100,400,TRUE,
+C008-ZERO,Zero quantity - SHOULD FAIL,Zoom Prod 1,0,100,5,,0,0,0,0,0,0,FALSE,Quantity must be greater than zero
+C008-NEGATIVE,Negative quantity - SHOULD FAIL,Zoom Prod 1,-5,100,5,,-500,-25,-475,-500,-25,-475,FALSE,Quantity must be greater than zero
+C009,Valid quantity - high volume,Zoom Prod 1,100,100,5,,10000,500,9500,10000,500,9500,TRUE,
+CALC-001,No discount calculation,Zoom Prod 1,20,100,0,,2000,0,2000,2000,0,2000,TRUE,
+CALC-002,15% discount calculation,Zoom Prod 1,10,100,15,Volume discount,1000,150,850,1000,150,850,TRUE,
+CALC-003,High quantity + high discount,Zoom Prod 1,100,100,25,Enterprise contract,10000,2500,7500,10000,2500,7500,TRUE,
+EDGE-001,Exactly 15% discount - no justification,Zoom Prod 1,10,100,15,,1000,150,850,1000,150,850,TRUE,"15% is threshold, not above"
+EDGE-002,Discount 15.01% without justification,Zoom Prod 1,10,100,15.01,,1000,150.1,849.9,1000,150.1,849.9,FALSE,Justification required >15%
+EDGE-003,Quantity = 1 (minimum valid),Zoom Prod 1,1,100,5,,100,5,95,100,5,95,TRUE,
+EDGE-004,Very high discount with justification,Zoom Prod 1,50,100,90,Liquidation sale,5000,4500,500,5000,4500,500,TRUE,
+PERF-001,Large quantity performance test,Zoom Prod 1,10000,100,10,Bulk order,1000000,100000,900000,1000000,100000,900000,TRUE,
+DEMO-001,Sample - Zoom Prod 2 small order 10% discount,Zoom Prod 2,3,200,10,,600,60,540,600,60,540,TRUE,
+DEMO-002,Sample - Zoom Prod 3 with 5% discount,Zoom Prod 3,2,300,5,,600,30,570,600,30,570,TRUE,
+DEMO-003,Sample - Zoom Prod 1 bulk order 12% discount,Zoom Prod 1,50,100,12,,5000,600,4400,5000,600,4400,TRUE,
+DEMO-004,Sample - Zoom Prod 2 at the 15% discount threshold,Zoom Prod 2,25,200,15,Volume discount,5000,750,4250,5000,750,4250,TRUE,
+DEMO-005,Sample - Zoom Prod 3 no discount,Zoom Prod 3,10,300,0,,3000,0,3000,3000,0,3000,TRUE,

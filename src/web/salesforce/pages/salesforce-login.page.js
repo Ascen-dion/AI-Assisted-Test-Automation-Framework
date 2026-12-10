@@ -27,8 +27,12 @@ class SalesforceLoginPage {
    * @param {string} password - Salesforce password
    */
   async login(username, password) {
-    // Check if login form is present (if not, already logged in)
-    const loginFormVisible = await loc.usernameInput(this.page).isVisible({ timeout: 3000 }).catch(() => false);
+    // Wait until either the login form or an authenticated Lightning page shows up.
+    // isVisible() does not wait, so a slow-rendering form would otherwise be mistaken for an existing session.
+    const usernameField = loc.usernameInput(this.page);
+    const isFormShown = () => usernameField.waitFor({ state: 'visible', timeout: 15000 }).then(() => true);
+    const isLightningShown = () => this.page.waitForURL(/\/lightning\//, { timeout: 15000 }).then(() => false);
+    let loginFormVisible = await Promise.any([isFormShown(), isLightningShown()]).catch(() => false);
     
     if (!loginFormVisible) {
       console.log('Already logged in to Salesforce (no login form detected), skipping login');
@@ -41,7 +45,14 @@ class SalesforceLoginPage {
         await this.page.goto(`${baseUrl}/lightning/page/home`);
         await this.page.waitForTimeout(3000);
       }
-      return;
+
+      // A stale session redirects back to the login form - log in normally in that case
+      loginFormVisible = await usernameField.waitFor({ state: 'visible', timeout: 3000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!loginFormVisible) {
+        return;
+      }
     }
     
     console.log('Login form detected, proceeding with login...');
@@ -49,11 +60,21 @@ class SalesforceLoginPage {
     // Fill username
     await loc.usernameInput(this.page).fill(username);
     
+    // Check if password field is already visible (single-step login)
+    const passwordVisible = await loc.passwordInput(this.page).isVisible({ timeout: 1000 }).catch(() => false);
+    
+    if (!passwordVisible) {
+      // Multi-step login: click Log In button after username to proceed to password page
+      console.log('Multi-step login detected - clicking Log In to proceed to password page...');
+      await loc.loginButton(this.page).click();
+      await this.page.waitForTimeout(2000); // Wait for navigation to password page
+    }
+    
     // Fill password
-    await loc.passwordInput(this.page).waitFor({ state: 'visible', timeout: 5000 });
+    await loc.passwordInput(this.page).waitFor({ state: 'visible', timeout: 10000 });
     await loc.passwordInput(this.page).fill(password);
     
-    // Click login button
+    // Click login button (final submit)
     await loc.loginButton(this.page).click();
     
     // Wait for navigation to home page or any Lightning page

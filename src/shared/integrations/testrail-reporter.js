@@ -20,6 +20,17 @@ const path = require('path');
 const { TestRailIntegration } = require('./testrail-integration');
 
 const CASE_MAP_PATH = path.resolve(__dirname, '../traceability/testrail-case-map.json');
+const SALESFORCE_MAPPING_PATH = path.resolve(__dirname, '../../web/salesforce/testrail-mapping.json');
+
+// Salesforce titles use local IDs ([C013]) that differ from the real TestRail case IDs (856)
+function loadSalesforceIdMap() {
+  try {
+    const entries = JSON.parse(fs.readFileSync(SALESFORCE_MAPPING_PATH, 'utf8'));
+    return Object.fromEntries(entries.map(e => [e.caseId, e.testRailId]));
+  } catch (_) {
+    return {};
+  }
+}
 
 class TestRailReporter {
   constructor() {
@@ -33,6 +44,7 @@ class TestRailReporter {
 
     // Map: specTitle → TestRail case ID (loaded from file)
     this.caseMap    = {};
+    this.salesforceIds = loadSalesforceIdMap();
     this.results    = []; // { caseId, status, comment, elapsed }
     this.runId      = null;
     this.startTime  = null;
@@ -69,7 +81,7 @@ class TestRailReporter {
     let caseId = null;
     const titleMatch = test.title.match(/\[C(\d+)\]/i);
     if (titleMatch) {
-      caseId = parseInt(titleMatch[1], 10);
+      caseId = this.salesforceIds[`C${titleMatch[1]}`] || parseInt(titleMatch[1], 10);
     }
 
     // Priority 2 — fall back to case map lookup by title (strips the [Cxxxx] prefix first)

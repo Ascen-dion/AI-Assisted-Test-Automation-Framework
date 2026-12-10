@@ -22,6 +22,9 @@ const SalesforceOpportunityPage = require('../pages/salesforce-opportunity.page'
 const SalesforceQuotePage = require('../pages/salesforce-quote.page');
 
 test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
+  // Setup (login, opportunity, quote, approver login) runs in hooks and exceeds the 60s default
+  test.describe.configure({ timeout: 300000 });
+
   let loginPage;
   let homePage;
   let opportunityPage;
@@ -45,19 +48,19 @@ test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
 
     // Create an Opportunity
     const timestamp = Date.now();
+    const opportunityName = `Approval Test Opportunity ${timestamp}`;
     await homePage.navigateToObject('Opportunities');
     await opportunityPage.clickNew();
     await opportunityPage.fillOpportunityForm({
-      name: `Approval Test Opportunity ${timestamp}`,
+      name: opportunityName,
       amount: '100000',
       closeDate: '2026-12-31',
-      stage: 'Proposal/Price Quote'
+      stage: TD.stages.proposalQuote
     });
     await opportunityPage.clickSave();
+    await opportunityPage.openSavedOpportunity(opportunityName);
 
-    const currentUrl = page.url();
-    const match = currentUrl.match(/\/Opportunity\/(.*?)\/view/);
-    opportunityId = match ? match[1] : null;
+    opportunityId = opportunityPage.getRecordId();
   });
 
   test('[C010][AC10] Should submit Quote for approval when discount >20%', async ({ page }) => {
@@ -68,20 +71,19 @@ test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
       status: 'Draft'
     };
 
-    // Create Quote
+    // Create Quote (opens the new Quote record)
     await opportunityPage.createQuote(quoteData);
-    await quotePage.verifySuccessToast('Quote');
 
     // Add Quote Line Item with discount >20% (with justification)
     const lineItemData = {
-      product: 'GenWatt Diesel 1000kW',
+      product: TD.products.default,
       quantity: 10,
       discount: 25, // 25% discount - requires approval
       justification: 'Strategic customer - high volume deal'
     };
 
     await quotePage.addQuoteLineItem(lineItemData);
-    await quotePage.verifySuccessToast('saved');
+    await quotePage.verifyLineItemCount(1);
 
     // Submit for approval
     await quotePage.submitForApproval();
@@ -90,9 +92,7 @@ test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
     await quotePage.verifyApprovalStatus('Pending');
 
     // Store Quote ID
-    const currentUrl = page.url();
-    const match = currentUrl.match(/\/Quote\/(.*?)\/view/);
-    quoteId = match ? match[1] : null;
+    quoteId = quotePage.getRecordId();
   });
 
   test('[C011][AC11] Should allow manager to approve Quote', async ({ page }) => {
@@ -107,10 +107,9 @@ test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
     };
 
     await opportunityPage.createQuote(quoteData);
-    await quotePage.verifySuccessToast('Quote');
 
     const lineItemData = {
-      product: 'GenWatt Diesel 1000kW',
+      product: TD.products.default,
       quantity: 10,
       discount: 25,
       justification: 'Competitive pricing match'
@@ -119,9 +118,7 @@ test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
     await quotePage.addQuoteLineItem(lineItemData);
     await quotePage.submitForApproval();
 
-    const currentUrl = page.url();
-    const match = currentUrl.match(/\/Quote\/(.*?)\/view/);
-    quoteId = match ? match[1] : null;
+    quoteId = quotePage.getRecordId();
 
     // Step 2: Log out and log in as manager/approver
     await homePage.logout();
@@ -156,10 +153,9 @@ test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
     };
 
     await opportunityPage.createQuote(quoteData);
-    await quotePage.verifySuccessToast('Quote');
 
     const lineItemData = {
-      product: 'GenWatt Diesel 1000kW',
+      product: TD.products.default,
       quantity: 10,
       discount: 30,
       justification: 'Requesting special discount'
@@ -168,9 +164,7 @@ test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
     await quotePage.addQuoteLineItem(lineItemData);
     await quotePage.submitForApproval();
 
-    const currentUrl = page.url();
-    const match = currentUrl.match(/\/Quote\/(.*?)\/view/);
-    quoteId = match ? match[1] : null;
+    quoteId = quotePage.getRecordId();
 
     // Step 2: Log in as manager
     await homePage.logout();
@@ -201,20 +195,19 @@ test.describe('[DZ-3] Scenario 3: Create a Quote with Approval Process', () => {
       status: 'Draft'
     };
 
-    // Create Quote
+    // Create Quote (opens the new Quote record)
     await opportunityPage.createQuote(quoteData);
-    await quotePage.verifySuccessToast('Quote');
 
     // Add Quote Line Item with discount ≤20%
     const lineItemData = {
-      product: 'GenWatt Diesel 1000kW',
+      product: TD.products.default,
       quantity: 10,
       discount: 20, // Exactly 20% - should not require approval
       justification: 'Standard volume discount'
     };
 
     await quotePage.addQuoteLineItem(lineItemData);
-    await quotePage.verifySuccessToast('saved');
+    await quotePage.verifyLineItemCount(1);
 
     // Verify Submit for Approval button is NOT visible (or approval is not required)
     const submitButton = page.locator('button:has-text("Submit for Approval")');

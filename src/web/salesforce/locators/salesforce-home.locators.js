@@ -8,7 +8,7 @@ const locators = {
   /**
    * App Launcher button (waffle icon)
    */
-  appLauncherButton: (page) => page.locator('button.slds-icon-waffle'),
+  appLauncherButton: (page) => page.locator('button.slds-icon-waffle, button[title="App Launcher"], button:has(div.slds-icon-waffle), div.slds-icon-waffle').first(),
 
   /**
    * App Launcher modal

@@ -103,7 +103,7 @@ class SalesforceHomePage {
       ];
       
       const tabLink = this.page.locator(selectors.join(', ')).first();
-      await tabLink.waitFor({ state: 'visible', timeout: 5000 });
+      await tabLink.waitFor({ state: 'visible', timeout: 30000 });
       
       console.log(`Found "${objectName}" tab, clicking...`);
       await tabLink.click();
@@ -112,13 +112,37 @@ class SalesforceHomePage {
       return;
     } catch (error) {
       console.log(`Tab click failed: ${error.message}`);
-      console.log(`Attempting to debug - current URL: ${this.page.url()}`);
+      console.log(`Tab not found in navigation bar, trying direct URL navigation...`);
       
-      // Try to find any navigation elements for debugging
-      const navItems = await this.page.locator('nav a, nav button').count();
-      console.log(`Found ${navItems} navigation items`);
-      
-      throw new Error(`Could not navigate to ${objectName}. Tab not found in navigation bar. Please verify the object name and user permissions.`);
+      // Fall back to direct URL navigation (most reliable)
+      try {
+        const baseUrl = process.env.SALESFORCE_ORG_URL;
+        const objectUrl = `${baseUrl}/lightning/o/${objectName}/list`;
+        console.log(`Navigating directly to ${objectUrl}`);
+        await this.page.goto(objectUrl, { waitUntil: 'domcontentloaded' });
+        await this.waitForPageLoad();
+        console.log(`Successfully navigated to ${objectName} via URL`);
+        return;
+      } catch (urlError) {
+        console.log(`Direct URL navigation failed: ${urlError.message}`);
+        console.log(`Trying App Launcher as last resort...`);
+        
+        // Last resort: App Launcher
+        try {
+          await this.searchInAppLauncher(objectName);
+          
+          // Click on the object in search results
+          const appLauncherItem = this.page.locator(`one-app-launcher-menu-item a[data-label="${objectName}"], one-app-launcher-menu-item:has-text("${objectName}") a`).first();
+          await appLauncherItem.waitFor({ state: 'visible', timeout: 5000 });
+          await appLauncherItem.click();
+          await this.waitForPageLoad();
+          console.log(`Successfully navigated to ${objectName} via App Launcher`);
+          return;
+        } catch (appLauncherError) {
+          console.log(`App Launcher navigation also failed: ${appLauncherError.message}`);
+          throw new Error(`Could not navigate to ${objectName}. All navigation methods failed. Please verify the object name and user permissions.`);
+        }
+      }
     }
   }
 

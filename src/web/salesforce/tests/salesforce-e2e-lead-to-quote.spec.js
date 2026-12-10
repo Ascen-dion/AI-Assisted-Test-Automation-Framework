@@ -48,7 +48,7 @@ test.describe('E2E: Lead → Opportunity → Quote with ZOOM Product', () => {
   });
 
   test('[E2E] Lead → Opportunity → Quote with ZOOM Product', async ({ page }) => {
-    test.setTimeout(180000); // 180 seconds for E2E test
+    test.setTimeout(300000); // 300 seconds for E2E test (Salesforce UI is slow)
     
     // Close any lingering modals from previous runs
     await page.keyboard.press('Escape');
@@ -208,16 +208,18 @@ test.describe('E2E: Lead → Opportunity → Quote with ZOOM Product', () => {
     // Add Quote Line Item via API (bypasses Shadow DOM UI issues)
     const lineItemResult = await salesforceApi.addQuoteLineItem({
       quoteId: quoteId,
-      productName: 'ZOOM',
+      productName: 'Zoom Prod 1',
+      pricebookName: 'Zoom', // List price USD 100 in the Zoom price book
       quantity: 2,
       discount: 10 // 10% discount (< 15%, should pass validation)
     });
     
     console.log(`✅ Step 4 Complete: Quote Line Item ${lineItemResult.id} added via API`);
-    console.log(`   Product: ZOOM, Quantity: 2, Discount: 10%`);
+    console.log(`   Product: Zoom Prod 1, Quantity: 2, Discount: 10%`);
     
     // Refresh page to see the newly added line item
-    await page.reload();
+    // Lightning pages can keep the 'load' event pending; DOM ready is enough here
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(2000);
     
     expect(lineItemResult.success).toBe(true);

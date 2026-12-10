@@ -80,7 +80,7 @@ class SalesforceQuotePage extends SalesforceRecordBasePage {
     // Search for product
     if (lineItemData.product) {
       console.log(`Searching for product: ${lineItemData.product}`);
-      const searchInput = this.page.locator('input[placeholder*="Search Products"], input[placeholder*="Search"]').first();
+      const searchInput = this.page.locator('div.slds-modal__container input[placeholder*="Search Products"]').first();
       await searchInput.waitFor({ state: 'visible', timeout: 15000 });
       await searchInput.click(); // Click to focus
       await searchInput.fill(lineItemData.product);
@@ -150,277 +150,12 @@ class SalesforceQuotePage extends SalesforceRecordBasePage {
       console.log('Screenshot saved: quote-line-item-form.png');
     }
 
-    // INTELLIGENT MULTI-STRATEGY APPROACH for Shadow DOM components
-    if (lineItemData.quantity || lineItemData.discount) {
-      console.log('\n🔍 Searching for Quantity/Discount fields using multiple strategies...');
-      
-      // Strategy 1: Skip - >>> combinator is deprecated in Playwright
-      console.log('Strategy 1: Skipped (>>> combinator no longer supported)');
-      
-      // Strategy 2: Deep query all Shadow DOMs
-      console.log('Strategy 2: Deep Shadow DOM inspection...');
-      const deepShadowData = await this.page.evaluate(() => {
-        function findAllInputsInShadowDOM(root, depth = 0) {
-          const inputs = [];
-          
-          // Get inputs in current root
-          const currentInputs = root.querySelectorAll('input');
-          currentInputs.forEach((input, idx) => {
-            if (input.type !== 'checkbox' && input.type !== 'range' && input.type !== 'hidden') {
-              const rect = input.getBoundingClientRect();
-              inputs.push({
-                depth,
-                type: input.type,
-                visible: rect.width > 0 && rect.height > 0,
-                placeholder: input.placeholder,
-                ariaLabel: input.getAttribute('aria-label'),
-                name: input.name,
-                value: input.value,
-                tagPath: input.tagName
-              });
-            }
-          });
-          
-          // Recursively search Shadow DOMs
-          const elementsWithShadow = root.querySelectorAll('*');
-          elementsWithShadow.forEach(el => {
-            if (el.shadowRoot) {
-              inputs.push(...findAllInputsInShadowDOM(el.shadowRoot, depth + 1));
-            }
-          });
-          
-          return inputs;
-        }
-        
-        return findAllInputsInShadowDOM(document);
-      });
-      
-      console.log(`Found ${deepShadowData.length} inputs in Shadow DOM:`, JSON.stringify(deepShadowData, null, 2));
-      
-      // Strategy 3: Look for Lightning components and their inputs
-      console.log('Strategy 3: Lightning component search...');
-      const lightningData = await this.page.evaluate(() => {
-        const results = [];
-        
-        // Find all lightning-input elements
-        document.querySelectorAll('lightning-input').forEach((el, idx) => {
-          const input = el.shadowRoot?.querySelector('input');
-          if (input) {
-            const rect = input.getBoundingClientRect();
-            results.push({
-              index: idx,
-              type: 'lightning-input',
-              visible: rect.width > 0 && rect.height > 0,
-              label: el.getAttribute('label'),
-              fieldName: el.getAttribute('field-name'),
-              value: input.value
-            });
-          }
-        });
-        
-        // Find all force-record-edit-form-element
-        document.querySelectorAll('force-record-edit-form-element').forEach((el, idx) => {
-          const input = el.querySelector('input') || el.shadowRoot?.querySelector('input');
-          if (input) {
-            results.push({
-              index: idx,
-              type: 'force-record-edit',
-              fieldName: el.getAttribute('field-name')
-            });
-          }
-        });
-        
-        return results;
-      });
-      
-      console.log(`Found ${lightningData.length} Lightning components:`, JSON.stringify(lightningData, null, 2));
-      
-      // Strategy 4: Use Playwright's >> Shadow Piercing + Click approach
-      console.log('Strategy 4: Playwright Shadow Piercing (>>) approach...');
-      
-      if (lineItemData.quantity || lineItemData.discount) {
-        try {
-          // Wait for modal to settle
-          await this.page.waitForTimeout(1000);
-          
-          // Try Playwright's standard selectors first (they might pierce Shadow DOM automatically in newer versions)
-          const allInputs = this.page.locator('input[type="text"], input[type="number"], input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"])');
-          const inputCount = await allInputs.count();
-          console.log(`  Found ${inputCount} inputs using standard selectors`);
-          
-          if (inputCount > 0) {
-            // Try using the found inputs
-            console.log('  Attempting to fill using standard selectors...');
-            
-            // Get bounding boxes of ALL inputs with details
-            const inputs = [];
-            for (let i = 0; i < inputCount; i++) {
-              const input = allInputs.nth(i);
-              const box = await input.boundingBox();
-              const attrs = await input.evaluate(el => ({
-                type: el.type,
-                name: el.name,
-                placeholder: el.placeholder,
-                id: el.id,
-                readOnly: el.readOnly,
-                disabled: el.disabled,
-                tagName: el.tagName
-              }));
-              
-              console.log(`  Input[${i}]: type="${attrs.type}", name="${attrs.name}", placeholder="${attrs.placeholder}", readOnly=${attrs.readOnly}, disabled=${attrs.disabled}, y=${box?.y || 'hidden'}`);
-              
-              if (box && box.y > 100 && !attrs.readOnly && !attrs.disabled) { // Only editable inputs in modal area
-                inputs.push({ index: i, ...box, ...attrs });
-              }
-            }
-            
-            console.log(`  Found ${inputs.length} EDITABLE visible inputs in modal area (y > 100)`);
-            
-            if (inputs.length >= 1 && lineItemData.quantity) {
-              const input = inputs[0];
-              console.log(`  ➡ Filling QUANTITY in input[${input.index}] (type="${input.type}", name="${input.name}")...`);
-              try {
-                await allInputs.nth(input.index).click({ timeout: 3000 });
-                await this.page.waitForTimeout(300);
-                await allInputs.nth(input.index).fill(''); // Clear first
-                await this.page.waitForTimeout(200);
-                await allInputs.nth(input.index).fill(lineItemData.quantity.toString());
-                await this.page.waitForTimeout(200);
-                await this.page.keyboard.press('Tab'); // Move focus to trigger any onChange events
-                console.log(`  ✅ Quantity ${lineItemData.quantity} entered successfully!`);
-              } catch (e) {
-                console.error(`  ❌ Failed to fill quantity: ${e.message}`);
-              }
-              await this.page.waitForTimeout(300);
-            }
-            
-            if (inputs.length >= 2 && lineItemData.discount !== undefined) {
-              const input = inputs[1];
-              console.log(`  ➡ Filling DISCOUNT in input[${input.index}] (type="${input.type}", name="${input.name}")...`);
-              try {
-                await allInputs.nth(input.index).click({ timeout: 3000 });
-                await this.page.waitForTimeout(300);
-                await allInputs.nth(input.index).fill(''); // Clear first
-                await this.page.waitForTimeout(200);
-                await allInputs.nth(input.index).fill(lineItemData.discount.toString());
-                await this.page.waitForTimeout(200);
-                await this.page.keyboard.press('Tab'); // Move focus
-                console.log(`  ✅ Discount ${lineItemData.discount} entered successfully!`);
-              } catch (e) {
-                console.error(`  ❌ Failed to fill discount: ${e.message}`);
-              }
-              await this.page.waitForTimeout(300);
-            }
-          } else {
-            // Fallback: Try deep Shadow DOM search with page.evaluate
-            console.log('  No inputs found with standard selectors, trying deep Shadow DOM search...');
-            
-            const fieldInfo = await this.page.evaluate(() => {
-              const fields = [];
-              
-              // Recursive function to search all Shadow DOMs
-              function searchShadowDOM(root, depth = 0) {
-                const allElements = root.querySelectorAll('*');
-                
-                allElements.forEach((el) => {
-                  if (el.shadowRoot) {
-                    const inputs = el.shadowRoot.querySelectorAll('input');
-                    inputs.forEach(input => {
-                      if (input.type !== 'hidden' && input.type !== 'checkbox' && 
-                          input.type !== 'radio' && input.type !== 'range') {
-                        const rect = input.getBoundingClientRect();
-                        if (rect.width > 0 && rect.height > 0 && rect.y > 100) {
-                          fields.push({
-                            type: input.type,
-                            x: rect.x + rect.width / 2,
-                            y: rect.y + rect.height / 2,
-                            depth: depth
-                          });
-                        }
-                      }
-                    });
-                    searchShadowDOM(el.shadowRoot, depth + 1);
-                  }
-                });
-              }
-              
-              searchShadowDOM(document);
-              return fields;
-            });
-            
-            console.log(`  Found ${fieldInfo.length} inputs in Shadow DOM`);
-            
-            if (fieldInfo.length >= 1 && lineItemData.quantity) {
-              const field = fieldInfo[0];
-              console.log(`  Clicking first field (Quantity) at (${field.x}, ${field.y})...`);
-              await this.page.mouse.click(field.x, field.y);
-              await this.page.waitForTimeout(200);
-              await this.page.keyboard.press('Control+A');
-              await this.page.keyboard.type(lineItemData.quantity.toString(), { delay: 50 });
-              console.log(`  ✓ Quantity ${lineItemData.quantity} entered`);
-              await this.page.waitForTimeout(300);
-            }
-            
-            if (fieldInfo.length >= 2 && lineItemData.discount !== undefined) {
-              const field = fieldInfo[1];
-              console.log(`  Clicking second field (Discount) at (${field.x}, ${field.y})...`);
-              await this.page.mouse.click(field.x, field.y);
-              await this.page.waitForTimeout(200);
-              await this.page.keyboard.press('Control+A');
-              await this.page.keyboard.type(lineItemData.discount.toString(), { delay: 50 });
-              console.log(`  ✓ Discount ${lineItemData.discount} entered`);
-              await this.page.waitForTimeout(300);
-            }
-          }
-          
-          // Take screenshot AFTER filling
-          await this.page.waitForTimeout(500);
-          await this.page.screenshot({ path: 'quote-line-item-filled.png' });
-          console.log('📸 Screenshot saved: quote-line-item-filled.png');
-        } catch (e) {
-          console.error('❌ Shadow piercing failed:', e.message);
-        }
-      }
-      
-      // Strategy 5: Direct Lightning component manipulation via JavaScript
-      console.log('Strategy 5: Direct Lightning component manipulation...');
-      const lightningFillResult = await this.page.evaluate((data) => {
-        const results = { quantity: false, discount: false };
-        
-        // Try to find and fill via Lightning components
-        const lightningInputs = document.querySelectorAll('lightning-input');
-        let filledCount = 0;
-        
-        lightningInputs.forEach(el => {
-          const label = (el.getAttribute('label') || '').toLowerCase();
-          const fieldName = (el.getAttribute('field-name') || '').toLowerCase();
-          const input = el.shadowRoot?.querySelector('input');
-          
-          if (input && (label.includes('quantity') || fieldName.includes('quantity')) && data.quantity) {
-            input.value = data.quantity;
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-            results.quantity = true;
-            filledCount++;
-          }
-          
-          if (input && (label.includes('discount') || fieldName.includes('discount')) && data.discount !== undefined) {
-            input.value = data.discount;
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-            results.discount = true;
-            filledCount++;
-          }
-        });
-        
-        results.filledCount = filledCount;
-        return results;
-      }, { quantity: lineItemData.quantity, discount: lineItemData.discount });
-      
-      console.log('Lightning component fill result:', lightningFillResult);
-      
-      if (lightningFillResult.quantity) console.log('✓ Quantity filled via Lightning component');
-      if (lightningFillResult.discount) console.log('✓ Discount filled via Lightning component');
+    // The "Edit Selected Quote Line Items" grid uses inline-edit cells
+    if (lineItemData.quantity !== undefined) {
+      await this.setLineItemCell('Quantity', lineItemData.quantity);
+    }
+    if (lineItemData.discount !== undefined) {
+      await this.setLineItemCell('Discount (Percentage)', lineItemData.discount);
     }
 
     // Click Save button in modal footer
@@ -431,7 +166,30 @@ class SalesforceQuotePage extends SalesforceRecordBasePage {
     console.log('✓ Clicked Save button');
     
     // Wait for modal to close
-    await this.page.waitForTimeout(3000);
+    await this.page.locator('div.slds-modal__container').waitFor({ state: 'hidden', timeout: 30000 });
+  }
+
+  /**
+   * Verify the Quote Line Items related list shows the expected number of items
+   * @param {number} expectedCount - Expected line item count
+   */
+  async verifyLineItemCount(expectedCount) {
+    const header = this.page.getByRole('heading', { name: `Quote Line Items (${expectedCount})` }).first();
+    await header.waitFor({ state: 'visible', timeout: 30000 });
+  }
+
+  /**
+   * Set a value in the "Edit Selected Quote Line Items" inline-edit grid
+   * @param {string} columnLabel - Column label (e.g. "Quantity", "Discount (Percentage)")
+   * @param {string|number} value - Value to enter
+   */
+  async setLineItemCell(columnLabel, value) {
+    await this.page.getByRole('gridcell').filter({ hasText: `Edit ${columnLabel}` }).first().click();
+    // Only the cell being edited exposes a text input; the range inputs are column resizers
+    const input = this.page.locator('div.slds-modal__container input:not([type="range"]):not([type="checkbox"]):not([type="file"]):visible').first();
+    await input.waitFor({ state: 'visible', timeout: 10000 });
+    await input.fill(String(value));
+    await input.press('Enter');
   }
 
   /**

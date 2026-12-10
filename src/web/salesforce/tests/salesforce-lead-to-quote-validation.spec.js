@@ -1,218 +1,189 @@
 /**
  * Salesforce Lead to Quote Validation - Data-Driven Test Spec
- * 
- * This test spec validates the complete Lead → Opportunity → Quote flow
- * with calculations and business rules validation against CSV/JSON test data.
- * 
+ *
+ * Flow:
+ * 1. [SETUP] Create a Lead and convert it to an Opportunity through the UI (runs once)
+ * 2. For every test case in the JSON data file:
+ *    - create a fresh Quote on the Opportunity (Zoom price book) via API
+ *    - add the Quote Line Item via API (bypasses Shadow DOM)
+ *    - positive cases: compare actual Subtotal / Discount / Total from Salesforce with expected values
+ *    - negative cases: verify Salesforce rejects the line item with the expected error
+ *
  * Test Data Sources:
- * - CSV: src/shared/data/quote-validation-testcases.csv (15 test scenarios)
- * - JSON: src/shared/data/salesforce-quote-validation-data.json (detailed test cases)
- * 
- * JIRA Story: DZ-1
+ * - JSON: src/shared/data/salesforce-quote-validation-data.json (drives the tests, 14 cases)
+ * - CSV:  src/shared/data/quote-validation-testcases.csv (TestRail source, IDs cross-checked by the META test)
+ *
+ * Reporting: after a run, execute `node scripts/sync-quote-validation-results.js`
+ * to update TestRail (section 9 cases + a new run) and comment on JIRA DZ-2.
+ *
+ * JIRA Story: DZ-2
  * TestRail Section ID: 9
  */
 
 const { test, expect } = require('../../../shared/fixtures');
+const SalesforceLoginPage = require('../pages/salesforce-login.page');
+const SalesforceHomePage = require('../pages/salesforce-home.page');
 const SalesforceLeadPage = require('../pages/salesforce-lead.page');
-const SalesforceQuotePage = require('../pages/salesforce-quote.page');
-const TD = require('../../../shared/data/salesforce-test-data');
+const SalesforceAPI = require('../../../shared/integrations/salesforce-api');
+const QuoteValidationHelper = require('../../../shared/helpers/quote-validation-helper');
 const fs = require('fs');
 const path = require('path');
 
-// ========================================================================
-// STEP 1: LOAD TEST DATA FROM JSON/CSV FILES
-// ========================================================================
-
-const testDataPath = path.join(__dirname, '../../../shared/data/salesforce-quote-validation-data.json');
-const testData = JSON.parse(fs.readFileSync(testDataPath, 'utf-8'));
+const validationHelper = new QuoteValidationHelper();
+const testData = validationHelper.loadTestData();
 
 console.log(`📊 Loaded ${testData.testCases.length} test cases from JSON`);
 
-// ========================================================================
-// TEST SUITE
-// ========================================================================
+test.describe('Salesforce Lead to Quote Validation [JIRA: DZ-2]', () => {
+  let api;
+  let opportunityId;
 
-test.describe('Salesforce Lead to Quote Validation [JIRA: DZ-1]', () => {
-  let leadPage;
-  let quotePage;
+  // ========================================================================
+  // SETUP: Lead -> Opportunity via UI (once), then keep the API session
+  // ========================================================================
 
-  test.beforeEach(async ({ page }) => {
-    leadPage = new SalesforceLeadPage(page);
-    quotePage = new SalesforceQuotePage(page);
-    
-    // Login to Salesforce
-    await page.goto(process.env.SALESFORCE_ORG_URL || TD.urls.login);
-    await page.fill('input#username', process.env.SALESFORCE_USERNAME);
-    await page.fill('input#password', process.env.SALESFORCE_PASSWORD);
-    await page.click('input#Login');
-    await page.waitForURL(/.*lightning.*/);
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(300000);
+
+    const context = await browser.newContext(test.info().project.use);
+    const page = await context.newPage();
+
+    const baseUrl = process.env.SALESFORCE_ORG_URL;
+    const loginPage = new SalesforceLoginPage(page);
+    const homePage = new SalesforceHomePage(page);
+    const leadPage = new SalesforceLeadPage(page);
+
+    await loginPage.navigateTo(`${baseUrl}/login`);
+    await loginPage.login(process.env.SALESFORCE_USERNAME, process.env.SALESFORCE_PASSWORD);
+    await homePage.verifyHomePage();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    console.log('\n📝 Creating Lead...');
+    const timestamp = Date.now();
+    const suffix = Math.floor(Math.random() * 10000);
+    const leadData = {
+      firstName: `Test_${suffix}`,
+      lastName: `Validation_Lead_${timestamp}`,
+      company: `Validation_Co_${timestamp}_${suffix}`,
+      email: `validation_${timestamp}_${suffix}@test.com`,
+      phone: `555-${suffix.toString().padStart(4, '0')}`,
+      status: 'Open - Not Contacted',
+      leadSource: 'Web'
+    };
+
+    await homePage.navigateToObject('Leads');
+    await leadPage.clickNew();
+    await leadPage.fillLeadForm(leadData);
+    await leadPage.clickSave();
+    await page.waitForTimeout(2000);
+
+    let leadId = null;
+    const savedUrl = page.url();
+    const directMatch = savedUrl.match(/\/Lead\/([^\/]+)\//);
+    const backgroundMatch = savedUrl.match(/backgroundContext=%2Flightning%2Fr%2F(00Q[^%\/]+)/);
+    leadId = directMatch ? directMatch[1] : (backgroundMatch ? backgroundMatch[1] : null);
+
+    if (!leadId) {
+      await homePage.navigateToObject('Leads');
+      const leadLink = page.locator(`a:has-text("${leadData.lastName}")`).first();
+      await leadLink.waitFor({ state: 'visible', timeout: 10000 });
+      await leadLink.click();
+      await page.waitForTimeout(2000);
+      const recordMatch = page.url().match(/\/Lead\/([^\/]+)\//);
+      leadId = recordMatch ? recordMatch[1] : null;
+    }
+    expect(leadId).not.toBeNull();
+    console.log(`✅ Lead created: ${leadId}`);
+
+    await page.goto(`${baseUrl}/lightning/r/Lead/${leadId}/view`);
+    await page.waitForTimeout(3000);
+
+    console.log('\n🔄 Converting Lead to Opportunity...');
+    await leadPage.convertLead({
+      createOpportunity: true,
+      opportunityName: `Validation_Opportunity_${timestamp}`
+    });
+
+    const oppMatch = page.url().match(/\/Opportunity\/([^\/]+)\/view/);
+    opportunityId = oppMatch ? oppMatch[1] : await leadPage.getConvertedOpportunityId();
+    expect(opportunityId).toBeTruthy();
+    console.log(`✅ Opportunity created: ${opportunityId}`);
+
+    const sessionId = await SalesforceAPI.getSessionIdFromPage(page);
+    api = new SalesforceAPI(baseUrl, sessionId);
+    await context.close();
   });
 
   // ========================================================================
-  // STEP 2: DATA-DRIVEN TESTS - Loop through each test case from JSON
+  // DATA-DRIVEN TESTS - one per test case in the JSON file
   // ========================================================================
 
   testData.testCases.forEach((testCase) => {
-    test(`[${testCase.testId}] ${testCase.scenario}`, async ({ page }) => {
-      
-      console.log(`\n${'='.repeat(70)}`);
-      console.log(`🧪 Running Test Case: [${testCase.testId}]`);
-      console.log(`📋 Scenario: ${testCase.scenario}`);
-      console.log(`${'='.repeat(70)}`);
+    test(`[${testCase.testId}] ${testCase.scenario}`, async () => {
+      test.setTimeout(120000);
 
-      // ====================================================================
-      // STEP 3: CALCULATE EXPECTED VALUES FROM JSON/CSV DATA
-      // ====================================================================
-
-      const unitPrice = testCase.calculations.unitPrice;
-      const expectedSubtotal = testCase.quantity * unitPrice;
-      const expectedDiscount = expectedSubtotal * (testCase.discount / 100);
-      const expectedTotal = expectedSubtotal - expectedDiscount;
+      const expected = validationHelper.calculateExpectedValues(testCase);
       const shouldPass = testCase.expectedResult.shouldPass;
 
-      console.log('\n📊 EXPECTED VALUES (from JSON/CSV):');
-      console.log(`   Product: ${testCase.product}`);
-      console.log(`   Quantity: ${testCase.quantity}`);
-      console.log(`   Unit Price: $${unitPrice}`);
-      console.log(`   Discount %: ${testCase.discount}%`);
-      console.log(`   Justification: "${testCase.justification || '(empty)'}"`);
-      console.log(`   Expected Subtotal: $${expectedSubtotal.toFixed(2)}`);
-      console.log(`   Expected Discount: $${expectedDiscount.toFixed(2)}`);
-      console.log(`   Expected Total: $${expectedTotal.toFixed(2)}`);
-      console.log(`   Should Pass: ${shouldPass ? 'YES ✅' : 'NO ❌ (Expected to fail)'}`);
+      console.log(`\n${'='.repeat(70)}`);
+      console.log(`🧪 [${testCase.testId}] ${testCase.scenario}`);
+      console.log(`   Product: ${testCase.product} | Qty: ${testCase.quantity} | Discount: ${testCase.discount}% | Justification: "${testCase.justification || '(none)'}"`);
+      console.log(`   Expected -> Subtotal: ${expected.subtotal}, Discount: ${expected.discountAmount}, Total: ${expected.totalPrice} | Should pass: ${shouldPass}`);
+      console.log(`${'='.repeat(70)}`);
 
-      // ====================================================================
-      // STEP 4: CREATE LEAD
-      // ====================================================================
+      // Fresh Quote per case so totals are not mixed between cases
+      const quote = await api.createRecord('Quote', {
+        Name: `Validation_${testCase.testId}_${Date.now()}`,
+        OpportunityId: opportunityId,
+        Status: 'Draft'
+      });
 
-      console.log('\n📝 STEP 1: Creating Lead...');
-      const timestamp = Date.now();
-      const leadData = {
-        firstName: 'Test',
-        lastName: `Lead_${timestamp}`,
-        company: `Test Corp ${timestamp}`,
-        email: `test${timestamp}@example.com`,
-        phone: '555-0100',
-      };
-
-      await leadPage.navigateToLeads();
-      await leadPage.createLead(leadData);
-      console.log(`   ✅ Lead created: ${leadData.firstName} ${leadData.lastName}`);
-
-      // ====================================================================
-      // STEP 5: CONVERT LEAD TO OPPORTUNITY
-      // ====================================================================
-
-      console.log('\n🔄 STEP 2: Converting Lead to Opportunity...');
-      const opportunityName = `Opp_${timestamp}`;
-      await leadPage.convertLead(opportunityName);
-      console.log(`   ✅ Lead converted. Opportunity: ${opportunityName}`);
-
-      // ====================================================================
-      // STEP 6: CREATE QUOTE
-      // ====================================================================
-
-      console.log('\n📄 STEP 3: Creating Quote...');
-      const quoteData = {
-        name: `Quote_${testCase.testId}_${timestamp}`,
-        expirationDate: '12/31/2026',
-      };
-      await quotePage.createQuote(quoteData);
-      console.log(`   ✅ Quote created: ${quoteData.name}`);
-
-      // ====================================================================
-      // STEP 7: ADD QUOTE LINE ITEM (Input values from JSON/CSV)
-      // ====================================================================
-
-      console.log('\n🛒 STEP 4: Adding Quote Line Item...');
-      console.log(`   Product: ${testCase.product}`);
-      console.log(`   Quantity: ${testCase.quantity}`);
-      console.log(`   Discount: ${testCase.discount}%`);
-      console.log(`   Justification: "${testCase.justification || '(none)'}"`);
-
-      const lineItemData = {
-        product: testCase.product,
-        quantity: testCase.quantity,
-        discount: testCase.discount,
-        justification: testCase.justification,
-      };
-
-      await quotePage.addQuoteLineItem(lineItemData);
-      console.log(`   ✅ Quote Line Item added`);
-
-      // ====================================================================
-      // STEP 8: CAPTURE ACTUAL VALUES FROM SALESFORCE UI
-      // ====================================================================
-
-      console.log('\n📊 STEP 5: Capturing ACTUAL values from Salesforce UI...');
-
-      if (shouldPass) {
-        // For positive tests, we should get calculations
-        const calculations = await quotePage.getQuoteCalculations();
-        
-        const actualSubtotal = parseFloat(calculations.subtotal.replace('$', '').replace(',', ''));
-        const actualDiscount = parseFloat(calculations.discountAmount.replace('$', '').replace(',', ''));
-        const actualTotal = parseFloat(calculations.totalPrice.replace('$', '').replace(',', ''));
-
-        console.log(`   Actual Subtotal: $${actualSubtotal.toFixed(2)}`);
-        console.log(`   Actual Discount: $${actualDiscount.toFixed(2)}`);
-        console.log(`   Actual Total: $${actualTotal.toFixed(2)}`);
-
-        // ================================================================
-        // STEP 9: VALIDATE - COMPARE ACTUAL vs EXPECTED (JSON/CSV)
-        // ================================================================
-
-        console.log('\n🔍 STEP 6: VALIDATING - Comparing ACTUAL vs EXPECTED...');
-
-        // Validate Subtotal
-        console.log(`\n   Subtotal Validation:`);
-        console.log(`     Expected: $${expectedSubtotal.toFixed(2)}`);
-        console.log(`     Actual:   $${actualSubtotal.toFixed(2)}`);
-        expect(actualSubtotal).toBeCloseTo(expectedSubtotal, 2);
-        console.log(`     ✅ PASS - Subtotal matches`);
-
-        // Validate Discount Amount
-        console.log(`\n   Discount Amount Validation:`);
-        console.log(`     Expected: $${expectedDiscount.toFixed(2)}`);
-        console.log(`     Actual:   $${actualDiscount.toFixed(2)}`);
-        expect(actualDiscount).toBeCloseTo(expectedDiscount, 2);
-        console.log(`     ✅ PASS - Discount matches`);
-
-        // Validate Total Price
-        console.log(`\n   Total Price Validation:`);
-        console.log(`     Expected: $${expectedTotal.toFixed(2)}`);
-        console.log(`     Actual:   $${actualTotal.toFixed(2)}`);
-        expect(actualTotal).toBeCloseTo(expectedTotal, 2);
-        console.log(`     ✅ PASS - Total matches`);
-
-        console.log('\n✅ ALL VALIDATIONS PASSED - Test case successful!');
-
-      } else {
-        // ================================================================
-        // NEGATIVE TEST CASE - Should fail with validation error
-        // ================================================================
-
-        console.log(`\n⚠️  This is a NEGATIVE test case - expecting validation error`);
-
-        const errorMessage = await quotePage.getValidationError();
-        const expectedError = testCase.expectedResult.validationErrors[0];
-
-        console.log(`\n🔍 STEP 6: VALIDATING - Checking for expected error...');`);
-        console.log(`   Expected Error: "${expectedError}"`);
-        console.log(`   Actual Error:   "${errorMessage}"`);
-
-        expect(errorMessage).toContain(expectedError);
-        console.log(`\n✅ PASS - Validation error displayed as expected`);
+      // Note: the org has no justification field on QuoteLineItem, so justification is not sent
+      let apiResponse;
+      try {
+        const result = await api.addQuoteLineItem({
+          quoteId: quote.id,
+          productName: testCase.product,
+          quantity: testCase.quantity,
+          discount: testCase.discount,
+          pricebookName: testData.pricebook
+        });
+        apiResponse = { success: true, id: result.id };
+      } catch (error) {
+        const sfError = [].concat(error.response?.data || [])[0] || {};
+        apiResponse = {
+          success: false,
+          error: `${sfError.errorCode || ''}: ${sfError.message || error.message}`,
+          errorCode: sfError.errorCode || 'UNKNOWN'
+        };
+        console.log(`   Salesforce response: ${apiResponse.error}`);
       }
 
-      console.log(`\n${'='.repeat(70)}`);
-      console.log(`✅ Test Case [${testCase.testId}] COMPLETED SUCCESSFULLY`);
-      console.log(`${'='.repeat(70)}\n`);
+      const verdict = validationHelper.validateApiResponse(apiResponse, testCase);
+      console.log(`   ${verdict.message}`);
+      expect(verdict.passed, `${verdict.message} ${JSON.stringify(verdict.details)}`).toBe(true);
+
+      if (shouldPass) {
+        const [item] = await api.query(
+          `SELECT Quantity, UnitPrice, Discount, Subtotal, TotalPrice FROM QuoteLineItem WHERE Id = '${apiResponse.id}'`
+        );
+        const actual = {
+          subtotal: item.Subtotal,
+          discountAmount: item.Subtotal - item.TotalPrice,
+          totalPrice: item.TotalPrice
+        };
+        console.log(`   Actual   -> Subtotal: ${actual.subtotal}, Discount: ${actual.discountAmount}, Total: ${actual.totalPrice}`);
+
+        expect(item.UnitPrice).toBeCloseTo(testCase.calculations.unitPrice, 2);
+        const calc = validationHelper.validateCalculations(actual, expected);
+        expect(calc.isValid, calc.errors.join('; ')).toBe(true);
+      }
     });
   });
 
   // ========================================================================
-  // ADDITIONAL TEST: Validate CSV data integrity
+  // META: JSON / CSV test IDs stay aligned (no Salesforce access needed)
   // ========================================================================
 
   test('[META] Validate test data integrity between JSON and CSV', async () => {
@@ -223,42 +194,8 @@ test.describe('Salesforce Lead to Quote Validation [JIRA: DZ-1]', () => {
     console.log(`\n📊 CSV contains ${csvLines.length - 1} test cases (excluding header)`);
     console.log(`📊 JSON contains ${testData.testCases.length} test cases`);
 
-    // Verify all test IDs from JSON exist in CSV
     testData.testCases.forEach(testCase => {
-      const foundInCSV = csvContent.includes(testCase.testId);
-      expect(foundInCSV).toBe(true);
-      console.log(`   ✅ ${testCase.testId} found in both JSON and CSV`);
+      expect(csvContent.includes(testCase.testId), `${testCase.testId} missing in CSV`).toBe(true);
     });
-
-    console.log('\n✅ Test data integrity validated - JSON and CSV are aligned');
   });
 });
-
-// ========================================================================
-// HELPER FUNCTION: Format validation report for TestRail
-// ========================================================================
-
-function formatValidationReport(testCase, actual, expected, passed) {
-  return `
-**Test Case:** ${testCase.testId} - ${testCase.scenario}
-
-**INPUT DATA (from JSON/CSV):**
-- Product: ${testCase.product}
-- Quantity: ${testCase.quantity}
-- Discount: ${testCase.discount}%
-- Justification: ${testCase.justification || '(none)'}
-
-**EXPECTED RESULTS (from CSV):**
-- Subtotal: $${expected.subtotal}
-- Discount: $${expected.discount}
-- Total: $${expected.total}
-- Should Pass: ${expected.shouldPass ? 'YES' : 'NO'}
-
-**ACTUAL RESULTS (from Salesforce):**
-- Subtotal: $${actual.subtotal} ${actual.subtotal === expected.subtotal ? '✅' : '❌'}
-- Discount: $${actual.discount} ${actual.discount === expected.discount ? '✅' : '❌'}
-- Total: $${actual.total} ${actual.total === expected.total ? '✅' : '❌'}
-
-**VALIDATION STATUS:** ${passed ? '✅ PASS' : '❌ FAIL'}
-  `;
-}

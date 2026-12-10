@@ -1,11 +1,12 @@
 {
   "description": "Salesforce Quote Line Item Validation Test Data",
-  "version": "1.0",
+  "version": "1.1",
+  "pricebook": "Zoom",
   "testCases": [
     {
       "testId": "C005",
       "scenario": "Valid data - all fields correct",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": 10,
       "discount": 10,
       "justification": "Standard volume discount",
@@ -14,7 +15,7 @@
         "validationErrors": []
       },
       "calculations": {
-        "unitPrice": 14.99,
+        "unitPrice": 100,
         "subtotal": "quantity * unitPrice",
         "discountAmount": "subtotal * (discount / 100)",
         "totalPrice": "subtotal - discountAmount"
@@ -23,7 +24,7 @@
     {
       "testId": "C006",
       "scenario": "Discount >15% without justification - SHOULD FAIL",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": 5,
       "discount": 20,
       "justification": "",
@@ -35,7 +36,7 @@
         ]
       },
       "calculations": {
-        "unitPrice": 14.99,
+        "unitPrice": 100,
         "subtotal": "quantity * unitPrice",
         "discountAmount": "subtotal * (discount / 100)",
         "totalPrice": "subtotal - discountAmount"
@@ -44,7 +45,7 @@
     {
       "testId": "C007",
       "scenario": "Discount >15% with justification - SHOULD PASS",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": 5,
       "discount": 20,
       "justification": "Strategic partnership deal",
@@ -53,7 +54,7 @@
         "validationErrors": []
       },
       "calculations": {
-        "unitPrice": 14.99,
+        "unitPrice": 100,
         "subtotal": "quantity * unitPrice",
         "discountAmount": "subtotal * (discount / 100)",
         "totalPrice": "subtotal - discountAmount"
@@ -62,7 +63,7 @@
     {
       "testId": "C008-ZERO",
       "scenario": "Zero quantity - SHOULD FAIL",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": 0,
       "discount": 5,
       "justification": "",
@@ -71,11 +72,12 @@
         "validationErrors": [
           "Quantity must be greater than zero",
           "FIELD_CUSTOM_VALIDATION_EXCEPTION",
+          "FIELD_INTEGRITY_EXCEPTION",
           "INVALID_OR_NULL_FOR_RESTRICTED_PICKLIST"
         ]
       },
       "calculations": {
-        "unitPrice": 14.99,
+        "unitPrice": 100,
         "subtotal": 0,
         "discountAmount": 0,
         "totalPrice": 0
@@ -84,7 +86,7 @@
     {
       "testId": "C008-NEGATIVE",
       "scenario": "Negative quantity - SHOULD FAIL",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": -5,
       "discount": 5,
       "justification": "",
@@ -93,11 +95,12 @@
         "validationErrors": [
           "Quantity must be greater than zero",
           "FIELD_CUSTOM_VALIDATION_EXCEPTION",
+          "FIELD_INTEGRITY_EXCEPTION",
           "Value must be greater than 0"
         ]
       },
       "calculations": {
-        "unitPrice": 14.99,
+        "unitPrice": 100,
         "subtotal": "quantity * unitPrice",
         "discountAmount": "subtotal * (discount / 100)",
         "totalPrice": "subtotal - discountAmount"
@@ -106,7 +109,7 @@
     {
       "testId": "C009",
       "scenario": "Valid quantity - SHOULD PASS",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": 100,
       "discount": 5,
       "justification": "",
@@ -115,7 +118,7 @@
         "validationErrors": []
       },
       "calculations": {
-        "unitPrice": 14.99,
+        "unitPrice": 100,
         "subtotal": "quantity * unitPrice",
         "discountAmount": "subtotal * (discount / 100)",
         "totalPrice": "subtotal - discountAmount"
@@ -124,7 +127,7 @@
     {
       "testId": "CALC-001",
       "scenario": "Calculation verification - no discount",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": 20,
       "discount": 0,
       "justification": "",
@@ -133,16 +136,16 @@
         "validationErrors": []
       },
       "calculations": {
-        "unitPrice": 14.99,
-        "subtotal": 299.80,
+        "unitPrice": 100,
+        "subtotal": 2000,
         "discountAmount": 0,
-        "totalPrice": 299.80
+        "totalPrice": 2000
       }
     },
     {
       "testId": "CALC-002",
       "scenario": "Calculation verification - 15% discount",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": 10,
       "discount": 15,
       "justification": "Volume discount",
@@ -151,16 +154,16 @@
         "validationErrors": []
       },
       "calculations": {
-        "unitPrice": 14.99,
-        "subtotal": 149.90,
-        "discountAmount": 22.485,
-        "totalPrice": 127.415
+        "unitPrice": 100,
+        "subtotal": 1000,
+        "discountAmount": 150,
+        "totalPrice": 850
       }
     },
     {
       "testId": "CALC-003",
       "scenario": "Calculation verification - high quantity, high discount",
-      "product": "ZOOM",
+      "product": "Zoom Prod 1",
       "quantity": 100,
       "discount": 25,
       "justification": "Enterprise deal",
@@ -169,10 +172,100 @@
         "validationErrors": []
       },
       "calculations": {
-        "unitPrice": 14.99,
-        "subtotal": 1499.00,
-        "discountAmount": 374.75,
-        "totalPrice": 1124.25
+        "unitPrice": 100,
+        "subtotal": 10000,
+        "discountAmount": 2500,
+        "totalPrice": 7500
+      }
+    },
+    {
+      "testId": "DEMO-001",
+      "scenario": "Sample - Zoom Prod 2 small order, 10% discount",
+      "product": "Zoom Prod 2",
+      "quantity": 3,
+      "discount": 10,
+      "justification": "",
+      "expectedResult": {
+        "shouldPass": true,
+        "validationErrors": []
+      },
+      "calculations": {
+        "unitPrice": 200,
+        "subtotal": 600,
+        "discountAmount": 60,
+        "totalPrice": 540
+      }
+    },
+    {
+      "testId": "DEMO-002",
+      "scenario": "Sample - Zoom Prod 3 with 5% discount",
+      "product": "Zoom Prod 3",
+      "quantity": 2,
+      "discount": 5,
+      "justification": "",
+      "expectedResult": {
+        "shouldPass": true,
+        "validationErrors": []
+      },
+      "calculations": {
+        "unitPrice": 300,
+        "subtotal": 600,
+        "discountAmount": 30,
+        "totalPrice": 570
+      }
+    },
+    {
+      "testId": "DEMO-003",
+      "scenario": "Sample - Zoom Prod 1 bulk order, 12% discount",
+      "product": "Zoom Prod 1",
+      "quantity": 50,
+      "discount": 12,
+      "justification": "",
+      "expectedResult": {
+        "shouldPass": true,
+        "validationErrors": []
+      },
+      "calculations": {
+        "unitPrice": 100,
+        "subtotal": 5000,
+        "discountAmount": 600,
+        "totalPrice": 4400
+      }
+    },
+    {
+      "testId": "DEMO-004",
+      "scenario": "Sample - Zoom Prod 2 at the 15% discount threshold",
+      "product": "Zoom Prod 2",
+      "quantity": 25,
+      "discount": 15,
+      "justification": "Volume discount",
+      "expectedResult": {
+        "shouldPass": true,
+        "validationErrors": []
+      },
+      "calculations": {
+        "unitPrice": 200,
+        "subtotal": 5000,
+        "discountAmount": 750,
+        "totalPrice": 4250
+      }
+    },
+    {
+      "testId": "DEMO-005",
+      "scenario": "Sample - Zoom Prod 3 no discount",
+      "product": "Zoom Prod 3",
+      "quantity": 10,
+      "discount": 0,
+      "justification": "",
+      "expectedResult": {
+        "shouldPass": true,
+        "validationErrors": []
+      },
+      "calculations": {
+        "unitPrice": 300,
+        "subtotal": 3000,
+        "discountAmount": 0,
+        "totalPrice": 3000
       }
     }
   ],

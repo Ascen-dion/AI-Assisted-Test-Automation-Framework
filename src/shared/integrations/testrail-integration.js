@@ -244,10 +244,10 @@ class TestRailIntegration {
       'passed': 1,   // Passed
       'failed': 5,   // Failed
       'skipped': 2,  // Blocked
-      'timedout': 4, // Retest
+      'timedout': 5, // Failed (Playwright timedOut)
       'broken': 5    // Failed
     };
-    return statusMap[status] || 3; // Untested
+    return statusMap[String(status).toLowerCase()] || 3; // Untested
   }
 
   /**

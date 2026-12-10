@@ -42,12 +42,11 @@ class SalesforceRecordBasePage {
       timeout: 10000 
     });
     
-    // Handle record type selection if present
-    // Wait a moment for the modal to fully render
-    await this.page.waitForTimeout(1000);
-    
-    const nextButton = this.page.locator('button:has-text("Next")');
-    const isNextVisible = await nextButton.isVisible().catch(() => false);
+    // Handle record type selection if present (it can render slowly)
+    const nextButton = this.page.locator('div.slds-modal__container button:has-text("Next")').first();
+    const isNextVisible = await nextButton.waitFor({ state: 'visible', timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
     
     if (isNextVisible) {
       console.log('Record type selection detected - clicking Next button...');
@@ -74,6 +73,16 @@ class SalesforceRecordBasePage {
     
     await this.page.waitForTimeout(1000);
     console.log('Form fields loaded and ready for interaction');
+  }
+
+  /**
+   * Get the record ID from the current Lightning record URL
+   * (handles both /lightning/r/<id>/view and /lightning/r/<Object>/<id>/view)
+   * @returns {string|null}
+   */
+  getRecordId() {
+    const match = this.page.url().match(/\/lightning\/r\/(?:[A-Za-z_]+\/)?([a-zA-Z0-9]{15,18})\/view/);
+    return match ? match[1] : null;
   }
 
   /**
@@ -442,7 +451,7 @@ class SalesforceRecordBasePage {
     await this.page.waitForTimeout(2000);
     
     // Verify dropdown is open
-    const dropdownOpen = await this.page.locator('div[role="listbox"], lightning-base-combobox-item').first().isVisible({ timeout: 3000 }).catch(() => false);
+    const dropdownOpen = await this.page.locator('lightning-base-combobox-item:visible').first().isVisible({ timeout: 3000 }).catch(() => false);
     if (!dropdownOpen) {
       console.warn('⚠️  Dropdown may not have opened, retrying click...');
       await combobox.click({ force: true });
@@ -454,6 +463,8 @@ class SalesforceRecordBasePage {
     
     // Strategy 1: Try Lightning-specific selectors first (most reliable)
     const lightningSelectors = [
+      // Picklist items in some orgs expose only data-value (no text content)
+      `lightning-base-combobox-item[data-value="${optionLabel}"]`,
       `lightning-base-combobox-item:has-text("${optionLabel}")`,
       `div[role="option"]:has-text("${optionLabel}")`,
       `span.slds-truncate:has-text("${optionLabel}")`
@@ -569,6 +580,18 @@ class SalesforceRecordBasePage {
     // Wait for results and click the matching one
     await this.page.waitForTimeout(1000); // Wait for search results
     await this.page.locator(`lightning-base-combobox-item:has-text("${resultText}")`).click();
+  }
+
+  /**
+   * Select the first existing record offered by a lookup field (e.g. recently viewed)
+   * @param {string} placeholder - The lookup input placeholder (e.g. "Search Accounts...")
+   */
+  async selectFirstLookupResult(placeholder) {
+    const lookupInput = this.page.locator(`div.slds-modal__container input[placeholder="${placeholder}"]`);
+    await lookupInput.click();
+    const firstResult = this.page.locator('lightning-base-combobox-item[data-value^="00"]').first();
+    await firstResult.waitFor({ state: 'visible', timeout: 10000 });
+    await firstResult.click();
   }
 }
 

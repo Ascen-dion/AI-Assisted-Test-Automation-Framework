@@ -8,17 +8,20 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-// Configuration from .env
-const TESTRAIL_URL = process.env.TESTRAIL_URL;
-const TESTRAIL_EMAIL = process.env.TESTRAIL_EMAIL;
+// Configuration from .env (supports both naming styles used in this repo)
+const TESTRAIL_URL = process.env.TESTRAIL_URL || process.env.TESTRAIL_HOST;
+const TESTRAIL_EMAIL = process.env.TESTRAIL_EMAIL || process.env.TESTRAIL_USER;
 const TESTRAIL_API_KEY = process.env.TESTRAIL_API_KEY;
 const TESTRAIL_PROJECT_ID = process.env.TESTRAIL_PROJECT_ID || '1';
 const TESTRAIL_SUITE_ID = process.env.TESTRAIL_SUITE_ID || '1';
 
-const JIRA_URL = process.env.JIRA_URL;
+const JIRA_URL = process.env.JIRA_URL || process.env.JIRA_HOST;
 const JIRA_EMAIL = process.env.JIRA_EMAIL;
 const JIRA_API_TOKEN = process.env.JIRA_API_TOKEN;
 const JIRA_PROJECT_KEY = process.env.JIRA_PROJECT_KEY || 'DZ';
+
+// --jira-only: the Playwright TestRail reporter already posts the run, so only comment on Jira
+const JIRA_ONLY = process.argv.includes('--jira-only');
 
 /**
  * Make HTTPS request to TestRail API
@@ -133,19 +136,21 @@ function parsePlaywrightReport(reportPath) {
   try {
     const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
     const results = [];
-    
-    for (const suite of report.suites || []) {
+
+    // Describe blocks produce nested suites, so walk the tree recursively
+    const collect = (suite) => {
       for (const spec of suite.specs || []) {
         const title = spec.title;
-        
+
         // Extract case ID from title like [C001][AC1]
         const match = title.match(/\[C(\d+)\]\[AC(\d+)\]/);
         if (match) {
           const caseId = `C${match[1]}`;
-          const status = spec.tests?.[0]?.results?.[0]?.status || 'skipped';
-          const duration = spec.tests?.[0]?.results?.[0]?.duration || 0;
-          const error = spec.tests?.[0]?.results?.[0]?.error?.message || '';
-          
+          const lastResult = spec.tests?.[0]?.results?.slice(-1)[0];
+          const status = lastResult?.status || 'skipped';
+          const duration = lastResult?.duration || 0;
+          const error = lastResult?.error?.message || '';
+
           results.push({
             caseId,
             title: title.replace(/\[C\d+\]\[AC\d+\]\s*/, ''),
@@ -155,8 +160,10 @@ function parsePlaywrightReport(reportPath) {
           });
         }
       }
-    }
-    
+      (suite.suites || []).forEach(collect);
+    };
+    (report.suites || []).forEach(collect);
+
     return results;
   } catch (error) {
     console.error('Error parsing Playwright report:', error.message);
@@ -274,14 +281,25 @@ async function updateJiraStory(jiraKey, testResults, scenarioId) {
   });
   
   const passed = scenarioResults.filter(r => r.status === 'passed').length;
-  const failed = scenarioResults.filter(r => r.status === 'failed').length;
+  const failed = scenarioResults.filter(r => r.status !== 'passed' && r.status !== 'skipped').length;
   const total = scenarioResults.length;
-  
-  const commentText = `*Test Execution Summary*\n\n` +
-    `✅ Passed: ${passed}/${total}\n` +
-    `❌ Failed: ${failed}/${total}\n` +
-    `📊 Success Rate: ${Math.round((passed / total) * 100)}%\n\n` +
-    `_Automated test execution completed on ${new Date().toLocaleString()}_`;
+
+  if (total === 0) {
+    console.log(`   ⏭️  No results for ${scenarioId} in this run - skipping`);
+    return;
+  }
+
+  const failedDetails = scenarioResults
+    .filter(r => r.status !== 'passed')
+    .map(r => `${r.caseId} ${r.title} - ${r.status}`)
+    .join('\n');
+
+  const commentText = `Test Execution Summary\n\n` +
+    `Passed: ${passed}/${total}\n` +
+    `Failed: ${failed}/${total}\n` +
+    `Success Rate: ${Math.round((passed / total) * 100)}%\n` +
+    (failedDetails ? `\nNot passing:\n${failedDetails}\n` : '') +
+    `\nAutomated test execution completed on ${new Date().toLocaleString()}`;
   
   try {
     await makeJiraRequest(
@@ -297,7 +315,7 @@ async function updateJiraStory(jiraKey, testResults, scenarioId) {
               content: [
                 {
                   type: 'text',
-                  text: commentText.replace(/\*/g, '').replace(/_/g, '')
+                  text: commentText
                 }
               ]
             }
@@ -325,7 +343,8 @@ async function main() {
   console.log('🚀 Syncing Playwright Test Results to TestRail and JIRA\n');
   
   // Check for Playwright report
-  const reportPath = path.join(__dirname, '..', '..', '..', '..', 'playwright-report', 'report.json');
+  // JSON reporter output configured in config/playwright.config.js
+  const reportPath = path.join(__dirname, '..', '..', '..', '..', 'test-results', 'results.json');
   
   if (!fs.existsSync(reportPath)) {
     console.error('❌ Playwright report not found at:', reportPath);
@@ -351,14 +370,17 @@ async function main() {
   const jiraMappingPath = path.join(__dirname, '..', 'jira-mapping.json');
   const jiraMapping = JSON.parse(fs.readFileSync(jiraMappingPath, 'utf8'));
   
-  // Create test run in TestRail
-  const runName = `Salesforce Automation - ${new Date().toLocaleDateString()}`;
-  const runDescription = `Automated test execution for Salesforce Lightning - Lead Conversion, Quote Validation, and Approval Processes`;
-  
-  const runId = await createTestRun(runName, runDescription);
-  
-  // Add results to TestRail
-  await addTestResults(runId, testResults, testRailMapping);
+  // Create test run in TestRail (skipped with --jira-only; the Playwright reporter already posted it)
+  let runId = null;
+  if (!JIRA_ONLY) {
+    const runName = `Salesforce Automation - ${new Date().toLocaleDateString()}`;
+    const runDescription = `Automated test execution for Salesforce Lightning - Lead Conversion, Quote Validation, and Approval Processes`;
+
+    runId = await createTestRun(runName, runDescription);
+
+    // Add results to TestRail
+    await addTestResults(runId, testResults, testRailMapping);
+  }
   
   // Update JIRA stories with results
   console.log('\n📝 Updating JIRA Stories...');
@@ -369,7 +391,7 @@ async function main() {
   
   // Print final summary
   const passed = testResults.filter(r => r.status === 'passed').length;
-  const failed = testResults.filter(r => r.status === 'failed').length;
+  const failed = testResults.filter(r => r.status !== 'passed' && r.status !== 'skipped').length;
   
   console.log('\n\n✅ Sync Complete!\n');
   console.log('📊 Overall Summary:');
@@ -377,7 +399,9 @@ async function main() {
   console.log(`   Total Tests: ${testResults.length}`);
   console.log(`   ✅ Passed: ${passed} (${Math.round((passed / testResults.length) * 100)}%)`);
   console.log(`   ❌ Failed: ${failed} (${Math.round((failed / testResults.length) * 100)}%)`);
-  console.log(`\n   🔗 TestRail Run: ${TESTRAIL_URL}/index.php?/runs/view/${runId}`);
+  if (runId) {
+    console.log(`\n   🔗 TestRail Run: ${TESTRAIL_URL}/index.php?/runs/view/${runId}`);
+  }
   console.log(`   🔗 JIRA Project: ${JIRA_URL}/browse/${JIRA_PROJECT_KEY}`);
   console.log('\n');
 }

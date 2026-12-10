@@ -124,7 +124,7 @@ const salesforceTestData = {
     qualification: 'Qualification',
     needsAnalysis: 'Needs Analysis',
     valueProposition: 'Value Proposition',
-    proposalQuote: 'Proposal/Price Quote',
+    proposalQuote: 'Proposal/Quote',
     negotiationReview: 'Negotiation/Review',
     closedWon: 'Closed Won',
     closedLost: 'Closed Lost',
@@ -144,6 +144,13 @@ const salesforceTestData = {
     leadConverted: 'Lead was converted',
     opportunityCreated: 'Opportunity was created',
     caseCreated: 'Case was created',
+  },
+
+  /**
+   * Products available in the org's price book
+   */
+  products: {
+    default: 'Zoom Prod 1',
   },
 
   /**

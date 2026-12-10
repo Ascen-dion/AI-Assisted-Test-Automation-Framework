@@ -31,6 +31,16 @@ class SalesforceOpportunityPage extends SalesforceRecordBasePage {
   }
 
   /**
+   * Convert a YYYY-MM-DD date to the MM/DD/YYYY format used by the org's date inputs
+   * @param {string} date - Date string
+   * @returns {string}
+   */
+  toSalesforceDate(date) {
+    const parts = date.split('-');
+    return parts.length === 3 ? `${parts[1]}/${parts[2]}/${parts[0]}` : date;
+  }
+
+  /**
    * Fill Opportunity form
    * @param {object} oppData - Opportunity data object
    */
@@ -42,22 +52,37 @@ class SalesforceOpportunityPage extends SalesforceRecordBasePage {
       await this.fillLightningInput('Amount', oppData.amount.toString());
     }
     if (oppData.closeDate) {
-      // Convert date format from YYYY-MM-DD to MM/DD/YYYY for Salesforce
-      let formattedDate = oppData.closeDate;
-      if (oppData.closeDate.includes('-')) {
-        const parts = oppData.closeDate.split('-');
-        if (parts.length === 3) {
-          formattedDate = `${parts[1]}/${parts[2]}/${parts[0]}`;
-        }
-      }
-      await this.fillLightningInput('CloseDate', formattedDate);
+      await this.fillLightningInput('CloseDate', this.toSalesforceDate(oppData.closeDate));
     }
     if (oppData.stage) {
       await this.selectComboboxOption('StageName', oppData.stage);
     }
     if (oppData.accountName) {
       await this.fillLookupField('Account', oppData.accountName, oppData.accountName);
+    } else {
+      // Account Name is required on the Opportunity form
+      await this.selectFirstLookupResult('Search Accounts...');
     }
+    if (oppData.forecastCategory) {
+      await this.selectComboboxOption('Forecast Category', oppData.forecastCategory);
+    }
+  }
+
+  /**
+   * Ensure the browser is on the record page of a just-saved Opportunity.
+   * Salesforce sometimes stays on the list view after save, so open it by name if needed.
+   * @param {string} name - Opportunity name
+   */
+  async openSavedOpportunity(name) {
+    const onRecord = () => /\/lightning\/r\/(?:Opportunity\/)?[a-zA-Z0-9]{15,18}\/view/.test(this.page.url());
+    await this.page.waitForURL(() => onRecord(), { timeout: 10000 }).catch(() => {});
+    if (!onRecord()) {
+      const link = this.page.getByRole('link', { name, exact: true }).first();
+      await link.waitFor({ state: 'visible', timeout: 30000 });
+      await link.click();
+      await this.page.waitForURL(() => onRecord(), { timeout: 30000 });
+    }
+    await this.page.getByRole('tab', { name: 'Quotes', exact: true }).waitFor({ state: 'visible', timeout: 30000 });
   }
 
   /**
@@ -119,10 +144,13 @@ class SalesforceOpportunityPage extends SalesforceRecordBasePage {
    * @param {object} quoteData - Quote data
    */
   async createQuote(quoteData) {
+    const currentPath = new URL(this.page.url()).pathname;
+
     // First, navigate to the Quotes tab in the related list
     console.log('Navigating to Quotes tab...');
-    const quotesTab = this.page.locator('a[data-tab-name="Quotes"], a:has-text("Quotes")').first();
-    await quotesTab.waitFor({ state: 'visible', timeout: 10000 });
+    // Use the record page's own Quotes tab (the global nav also has a "Quotes" link)
+    const quotesTab = this.page.getByRole('tab', { name: 'Quotes', exact: true });
+    await quotesTab.waitFor({ state: 'visible', timeout: 30000 });
     await quotesTab.click();
     await this.page.waitForTimeout(2000);
     
@@ -139,7 +167,7 @@ class SalesforceOpportunityPage extends SalesforceRecordBasePage {
       await this.fillLightningInput('Name', quoteData.name);
     }
     if (quoteData.expirationDate) {
-      await this.fillLightningInput('ExpirationDate', quoteData.expirationDate);
+      await this.fillLightningInput('ExpirationDate', this.toSalesforceDate(quoteData.expirationDate));
     }
 
     // Wait for any "Syncing" to complete - the form syncs lookup fields
@@ -152,7 +180,12 @@ class SalesforceOpportunityPage extends SalesforceRecordBasePage {
     await modalSaveButton.waitFor({ state: 'visible', timeout: 10000 });
     await modalSaveButton.scrollIntoViewIfNeeded();
     await modalSaveButton.click();
-    
+
+    // The toast vanishes during page load, so confirm creation via the related list and open the Quote
+    const quoteLink = this.page.locator('lightning-formatted-url, a').filter({ hasText: quoteData.name }).first();
+    await quoteLink.waitFor({ state: 'visible', timeout: 90000 });
+    await quoteLink.click();
+    await this.page.waitForURL((url) => url.pathname !== currentPath, { timeout: 30000 });
     await this.waitForPageLoad();
   }
 
